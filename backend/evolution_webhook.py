@@ -5,6 +5,7 @@ Evolution API webhook payload ayrıştırma (messages.upsert / MESSAGES_UPSERT).
 from __future__ import annotations
 
 import logging
+import time
 from dataclasses import dataclass
 from typing import Any
 
@@ -96,6 +97,9 @@ def _normalize_remote_jid(jid: str) -> tuple[str, bool, bool]:
         return "", False, False
     if "@g.us" in s:
         return s, True, True
+    # Durum yayinlari / yayin listeleri / haber kanallari musteri degildir.
+    if s.endswith("@broadcast") or "@newsletter" in s:
+        return s, True, True
     if "@s.whatsapp.net" in s:
         return s.split("@", 1)[0].strip(), False, False
     if "@" in s:
@@ -103,10 +107,33 @@ def _normalize_remote_jid(jid: str) -> tuple[str, bool, bool]:
     return s, False, False
 
 
+# Bundan eski mesajlar (yeniden baglanma / senkronizasyonla tekrar iletilen
+# eski mesajlar) karsilama tetiklemez.
+MAX_INBOUND_MESSAGE_AGE_SECONDS = 600
+
+
+def _is_stale_message(record: dict) -> bool:
+    raw = record.get("messageTimestamp")
+    if isinstance(raw, dict):  # protobuf Long: {"low":..,"high":..}
+        raw = raw.get("low")
+    try:
+        ts = float(raw)
+    except (TypeError, ValueError):
+        return False  # zaman damgasi yoksa/okunamazsa eskisi gibi isle
+    if ts > 1e12:  # milisaniye
+        ts /= 1000.0
+    if ts <= 0:
+        return False
+    return (time.time() - ts) > MAX_INBOUND_MESSAGE_AGE_SECONDS
+
+
 def _parse_message_record(record: dict) -> EvolutionInbound | None:
     if not isinstance(record, dict):
         return None
     if _should_skip_upsert_record(record):
+        return None
+    if _is_stale_message(record):
+        logger.info("Evolution webhook: eski mesaj (>%ds), karsilama icin atlandi", MAX_INBOUND_MESSAGE_AGE_SECONDS)
         return None
 
     key = record.get("key") if isinstance(record.get("key"), dict) else {}
