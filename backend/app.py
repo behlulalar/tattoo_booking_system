@@ -1624,6 +1624,9 @@ def customer_token_required(f):
 webhook_processed_message_ids = set()  # Processed message IDs (memory-based, sadece aynı worker içinde)
 webhook_lock = Lock()  # Webhook thread safety için Lock (sadece message_id kontrolü için)
 WEBHOOK_COOLDOWN_SECONDS = get_webhook_cooldown_seconds()
+# Karsilama gonderimi hata dondurunce (mesaj yine de gitmis olabilir) ayni
+# kisiye en erken bu sure sonra tekrar denenir.
+WELCOME_RETRY_AFTER_SECONDS = min(1800, WEBHOOK_COOLDOWN_SECONDS)
 
 
 def _handle_whatsapp_welcome_inbound(
@@ -1795,9 +1798,11 @@ def _handle_whatsapp_welcome_inbound(
     if mesaj_gonderildi:
         logger.info(f"Karşılama mesajı gönderildi: {cooldown_key}")
     else:
-        # Gonderim basarisiz oldu ama cooldown zaten claim edildi — geri al ki
-        # musteri bir sonraki mesajinda tekrar denenebilsin.
-        logger.warning(f"Mesaj gönderilemedi: {cooldown_key} (cooldown geri alınıyor)")
+        # Gonderim basarisiz gorundu ama mesaj aslinda iletilmis olabilir
+        # (zaman asimi gibi). Cooldown'u tamamen sifirlamak cift karsilamaya
+        # yol acar; bu yuzden yalnizca KISA bir sure sonra yeniden denemeye
+        # izin verecek sekilde geri cekilir.
+        logger.warning(f"Mesaj gönderilemedi: {cooldown_key} (cooldown kisaltiliyor, {WELCOME_RETRY_AFTER_SECONDS // 60} dk sonra tekrar denenebilir)")
         if message_id:
             webhook_processed_message_ids.discard(message_id)
         conn = None
@@ -1807,10 +1812,10 @@ def _handle_whatsapp_welcome_inbound(
             cursor.execute(
                 """
                 UPDATE webhook_cooldown
-                SET last_sent_at = NOW() - (%s || ' seconds')::interval - INTERVAL '1 second'
+                SET last_sent_at = NOW() - (%s || ' seconds')::interval
                 WHERE phone_key = %s
                 """,
-                (WEBHOOK_COOLDOWN_SECONDS, cooldown_key),
+                (max(0, WEBHOOK_COOLDOWN_SECONDS - WELCOME_RETRY_AFTER_SECONDS), cooldown_key),
             )
             conn.commit()
             cursor.close()
