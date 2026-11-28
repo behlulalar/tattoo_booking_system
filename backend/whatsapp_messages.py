@@ -760,6 +760,6 @@ def get_reminder_hours_before() -> float:
 
 def get_webhook_cooldown_seconds() -> int:
     try:
-        return max(60, int(os.getenv('WEBHOOK_COOLDOWN_SECONDS', '86400')))
+        return max(60, int(os.getenv('WEBHOOK_COOLDOWN_SECONDS', '172800')))
     except (TypeError, ValueError):
-        return 86400
+        return 172800
