@@ -768,7 +768,7 @@ def cleanup_expired_verification_codes():
 def cleanup_expired_webhook_messages():
     """
     Expire olan webhook cooldown kayıtlarını temizle (Database tabanlı)
-    Cooldown süresi (24 saat) geçmiş kayıtları sil
+    Cooldown süresi (48 saat) geçmiş kayıtları sil
     Her 1 saatte bir çalışır (scheduler ile)
     Artık database tabanlı olduğu için worker'lar arası paylaşımlı ve memory leak sorunu yok
     """
@@ -1634,6 +1634,7 @@ def _handle_whatsapp_welcome_inbound(
     message_id=None,
     remote_jid=None,
     remote_jid_alt=None,
+    lookup_phone=None,
 ):
     """Gelen müşteri mesajına karşılama (Evolution / Wapio ortak mantık)."""
     if not phone:
@@ -1666,28 +1667,50 @@ def _handle_whatsapp_welcome_inbound(
         logger.info("Otomatik karsilama mesaji kapali, gonderilmedi | phone=%s", phone)
         return jsonify({'success': True, 'message': 'Karşılama mesajı devre dışı'}), 200
 
-    # Numara kayitli bir musteriye aitse VE son 24 saat icinde yeni bir
-    # talep olusturmussa karsilama mesaji GONDERILMEZ — boyle bir musterinin
-    # mesaji genelde az once aldigi referans numarasiyla ilgili gercek bir
-    # takip mesaji oluyor, otomatik karsilama bunu gozden kacirtabiliyor.
-    # ESKI/pasif musteriler (son 24 saatte yeni bir talep olusturmamis) icin
-    # bu atlama YAPILMAZ — haftalar sonra tekrar yazip site linkini isteyen
-    # bir musteri hala normal karsilama mesajini almali.
+    # Karsilama mesaji su kisilere GONDERILMEZ (tekrar karsilama ihtimali olan
+    # kisiler): personel numaralari; son 48 saatte talep olusturmus musteriler;
+    # acik talebi (new/scheduled) olanlar; iptal olmayan, yaklasan veya son 2
+    # gun icinde olmus randevusu olanlar (bu kisiler genelde referans no /
+    # randevu hakkinda gercek bir takip mesaji yaziyor, otomatik karsilama
+    # gozden kacirtabiliyor). Eski/pasif musteriler (haftalar sonra yazan)
+    # normal karsilamayi almaya devam eder. Cooldown ayrica numara basina
+    # 48 saatte bir karsilama sinirini uygular. LID ile yazanlarda gercek
+    # telefon (remoteJidAlt) biliniyorsa onunla aranir.
     conn_lookup = None
     recent_customer_activity = False
     try:
         conn_lookup = get_db_connection()
         cursor_lookup = conn_lookup.cursor()
-        existing_customer = find_customer_by_phone(cursor_lookup, phone)
+        search_phone = lookup_phone or phone
+        phone_values = _customer_phone_lookup_values(search_phone)
+        normalized_lookup = normalize_phone_for_storage(str(search_phone))
+        staff_values = list(phone_values)
+        if normalized_lookup:
+            staff_values.append(normalized_lookup[-10:])
+        cursor_lookup.execute(
+            "SELECT 1 FROM artists WHERE phone = ANY(%s) LIMIT 1",
+            (staff_values,),
+        )
+        if cursor_lookup.fetchone() is not None:
+            recent_customer_activity = True
+        existing_customer = None if recent_customer_activity else find_customer_by_phone(cursor_lookup, search_phone)
         if existing_customer:
             customer_id = existing_customer[0]
             cursor_lookup.execute(
                 """
-                SELECT 1 FROM tattoo_requests
-                 WHERE customer_id = %s AND created_at > NOW() - INTERVAL '24 hours'
-                 LIMIT 1
+                SELECT 1 WHERE EXISTS (
+                    SELECT 1 FROM tattoo_requests
+                     WHERE customer_id = %(c)s
+                       AND (created_at > NOW() - INTERVAL '48 hours'
+                            OR status IN ('new', 'scheduled'))
+                ) OR EXISTS (
+                    SELECT 1 FROM appointments
+                     WHERE customer_id = %(c)s
+                       AND status::text <> 'cancelled'
+                       AND appointment_date >= CURRENT_DATE - 2
+                )
                 """,
-                (customer_id,),
+                {'c': customer_id},
             )
             recent_customer_activity = cursor_lookup.fetchone() is not None
         cursor_lookup.close()
@@ -1696,6 +1719,10 @@ def _handle_whatsapp_welcome_inbound(
         # gonderilir, gecici bir DB hatasi yuzunden gercekten yeni bir
         # musteri karsilamasiz kalmasin.
         logger.warning(f"Mevcut musteri kontrolu basarisiz (fail-open): {e}")
+        try:
+            conn_lookup.rollback()
+        except Exception:
+            pass
     finally:
         release_db_connection(conn_lookup)
 
@@ -1831,6 +1858,7 @@ def whatsapp_webhook():
             inbound.message_id,
             inbound.remote_jid,
             inbound.remote_jid_alt,
+            lookup_phone=inbound.lookup_phone,
         )
 
     except Exception as e:

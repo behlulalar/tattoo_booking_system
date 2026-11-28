@@ -35,6 +35,9 @@ class EvolutionInbound:
     message_id: str | None
     remote_jid: str | None = None
     remote_jid_alt: str | None = None
+    # LID (@lid) ile yazan kisinin gercek telefonu (remoteJidAlt) — cooldown ve
+    # musteri aramasi icin kullanilir; gonderim yine remote_jid'e yapilir.
+    lookup_phone: str | None = None
 
 
 def _event_name(payload: dict) -> str:
@@ -126,7 +129,18 @@ def _parse_message_record(record: dict) -> EvolutionInbound | None:
     msg_id_raw = key.get("id") or record.get("id")
     message_id = str(msg_id_raw).strip() if msg_id_raw else None
 
-    if is_jid:
+    lookup_phone = None
+    alt_str = str(remote_jid_alt or "").strip()
+    if str(remote_jid or "").strip().endswith("@lid") and alt_str.endswith("@s.whatsapp.net"):
+        alt_phone = alt_str.split("@", 1)[0].strip()
+        if alt_phone.isdigit():
+            lookup_phone = alt_phone
+
+    if lookup_phone:
+        from evolution_client import normalize_phone_for_send
+
+        cooldown_key = normalize_phone_for_send(lookup_phone)
+    elif is_jid:
         cooldown_key = phone.strip()
     else:
         from evolution_client import normalize_phone_for_send
@@ -141,6 +155,7 @@ def _parse_message_record(record: dict) -> EvolutionInbound | None:
         message_id=message_id,
         remote_jid=str(remote_jid).strip() if remote_jid else None,
         remote_jid_alt=str(remote_jid_alt).strip() if remote_jid_alt else None,
+        lookup_phone=lookup_phone,
     )
 
 
