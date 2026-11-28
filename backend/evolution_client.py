@@ -553,7 +553,7 @@ def interpret_connection_status(http_status: int, body, raw_text: str = "") -> d
             "state": "disconnected",
             "connected": False,
             "label": "Başarısız",
-            "detail": "Bağlantı kapalı — QR ile yeniden bağlanın",
+            "detail": "Bağlantı kapalı (yeniden bağlanıyor olabilir; sürerse QR ile yeniden bağlanın)",
             "raw_state": raw_state,
         }
 
