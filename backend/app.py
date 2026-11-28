@@ -1163,6 +1163,10 @@ def _record_bulk_send():
 
 
 _WA_DOWN_LOG_INTERVAL_SECONDS = 600
+# Evolution/WhatsApp ~50 dk'da bir kendiliginden yeniden baglaniyor (stream
+# error -> reconnect, birkac sn-dk). Kopukluk bu sureden uzun surmedikce
+# ERROR (e-posta/push) uretilmez.
+_WA_DOWN_ALERT_GRACE_SECONDS = 300
 _wa_bulk_state = {'down_since': None, 'last_logged': 0.0}
 
 
@@ -1210,11 +1214,19 @@ def _whatsapp_session_ready_for_bulk_send():
         # sikligiyla giden error_notifier'a bagli, bu yuzden ERROR yalnizca
         # _WA_DOWN_LOG_INTERVAL_SECONDS'te bir yazilir, arada DEBUG.
         now = time.time()
-        if now - _wa_bulk_state['last_logged'] >= _WA_DOWN_LOG_INTERVAL_SECONDS:
+        down_for = now - _wa_bulk_state['down_since']
+        if down_for < _WA_DOWN_ALERT_GRACE_SECONDS:
+            # Kisa sureli kopukluk (muhtemelen otomatik yeniden baglanma):
+            # alarm yok, sadece bu tur atlanir.
+            logger.info(
+                "WhatsApp baglantisi gecici olarak yok (%ds), yeniden baglaniyor olabilir — toplu gonderim bu turda atlandi",
+                int(down_for),
+            )
+        elif now - _wa_bulk_state['last_logged'] >= _WA_DOWN_LOG_INTERVAL_SECONDS:
             _wa_bulk_state['last_logged'] = now
             log_error(
                 logger, E_WA_005,
-                "WhatsApp oturumu kopuk — toplu gonderim bu turda atlandi",
+                "WhatsApp baglantisi %d dakikadir yok — toplu gonderim atlandi" % int(down_for // 60),
                 reason=result.get('reason'),
             )
         else:
