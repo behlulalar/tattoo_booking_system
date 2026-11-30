@@ -1680,7 +1680,7 @@ def _handle_whatsapp_welcome_inbound(
     # 48 saatte bir karsilama sinirini uygular. LID ile yazanlarda gercek
     # telefon (remoteJidAlt) biliniyorsa onunla aranir.
     conn_lookup = None
-    recent_customer_activity = False
+    skip_reason = None
     try:
         conn_lookup = get_db_connection()
         cursor_lookup = conn_lookup.cursor()
@@ -1695,27 +1695,36 @@ def _handle_whatsapp_welcome_inbound(
             (staff_values,),
         )
         if cursor_lookup.fetchone() is not None:
-            recent_customer_activity = True
-        existing_customer = None if recent_customer_activity else find_customer_by_phone(cursor_lookup, search_phone)
+            skip_reason = "personel numarasi"
+        existing_customer = None if skip_reason else find_customer_by_phone(cursor_lookup, search_phone)
         if existing_customer:
             customer_id = existing_customer[0]
             cursor_lookup.execute(
                 """
-                SELECT 1 WHERE EXISTS (
-                    SELECT 1 FROM tattoo_requests
-                     WHERE customer_id = %(c)s
-                       AND (created_at > NOW() - INTERVAL '48 hours'
-                            OR status IN ('new', 'scheduled'))
-                ) OR EXISTS (
-                    SELECT 1 FROM appointments
-                     WHERE customer_id = %(c)s
-                       AND status::text <> 'cancelled'
-                       AND appointment_date >= CURRENT_DATE - 2
-                )
+                SELECT
+                    EXISTS (SELECT 1 FROM tattoo_requests
+                             WHERE customer_id = %(c)s
+                               AND created_at > NOW() - INTERVAL '48 hours'),
+                    EXISTS (SELECT 1 FROM tattoo_requests
+                             WHERE customer_id = %(c)s
+                               AND status IN ('new', 'scheduled')),
+                    EXISTS (SELECT 1 FROM appointments
+                             WHERE customer_id = %(c)s
+                               AND status::text <> 'cancelled'
+                               AND appointment_date >= CURRENT_DATE - 2)
                 """,
                 {'c': customer_id},
             )
-            recent_customer_activity = cursor_lookup.fetchone() is not None
+            new_request_48h, open_request, active_appointment = cursor_lookup.fetchone()
+            reasons = []
+            if new_request_48h:
+                reasons.append("son 48 saatte talep olusturmus")
+            if open_request:
+                reasons.append("acik talebi var (new/scheduled)")
+            if active_appointment:
+                reasons.append("iptal olmayan yaklasan/yeni randevusu var")
+            if reasons:
+                skip_reason = f"musteri #{customer_id}: " + ", ".join(reasons)
         cursor_lookup.close()
     except Exception as e:
         # Kontrol basarisiz olursa fail-open: karsilama mesaji eskisi gibi
@@ -1729,9 +1738,9 @@ def _handle_whatsapp_welcome_inbound(
     finally:
         release_db_connection(conn_lookup)
 
-    if recent_customer_activity:
-        logger.info("Karsilama mesaji atlandi — musterinin yakin zamanda talebi var | phone=%s", phone)
-        return jsonify({'success': True, 'message': 'Yakin zamanli musteri, karsilama atlandi'}), 200
+    if skip_reason:
+        logger.info("Karsilama mesaji atlandi — %s | phone=%s", skip_reason, phone)
+        return jsonify({'success': True, 'message': 'Karsilama atlandi'}), 200
 
     # Cooldown penceresi ATOMIK olarak talep edilir (INSERT ... ON CONFLICT
     # ... WHERE ... RETURNING): eski kod once SELECT ile kontrol edip mesaji
