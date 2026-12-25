@@ -73,12 +73,19 @@ function checkAuth() {
     loadLoyaltySummary();
 }
 
+// TR cep: 05XXXXXXXXX; yurt dışı numara ülke koduyla saklanır: +<kod><numara>.
+function formatCustomerPhone(phone) {
+  const digits = String(phone || '').replace(/\D/g, '');
+  if (!digits) return '';
+  return /^5\d{9}$/.test(digits) ? `0${digits}` : `+${digits}`;
+}
+
 function displayCustomerInfo() {
     const fullName = `${customer.name} ${customer.surname}`;
     document.getElementById('user-name').textContent = fullName;
-    document.getElementById('user-phone').textContent = `0${customer.phone}`;
+    document.getElementById('user-phone').textContent = formatCustomerPhone(customer.phone);
     document.getElementById('profile-name').textContent = fullName;
-    document.getElementById('profile-phone').textContent = `0${customer.phone}`;
+    document.getElementById('profile-phone').textContent = formatCustomerPhone(customer.phone);
 }
 
 // =============================================

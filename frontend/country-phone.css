@@ -1,0 +1,65 @@
+/* Ülke kodu seçicisi: görünen kod + üstünde saydam yerel <select>. */
+.cp-field {
+    display: flex;
+    align-items: stretch;
+    gap: 6px;
+}
+
+.cp-field > input {
+    flex: 1;
+    min-width: 0 !important;
+}
+
+.cp-code {
+    position: relative;
+    display: inline-flex !important;
+    align-items: center;
+    gap: 6px;
+    flex-shrink: 0;
+    cursor: pointer;
+    white-space: nowrap;
+}
+
+.cp-code::after {
+    content: '';
+    width: 6px;
+    height: 6px;
+    margin-top: -3px;
+    border-right: 1.5px solid currentColor;
+    border-bottom: 1.5px solid currentColor;
+    transform: rotate(45deg);
+    opacity: 0.7;
+}
+
+.cp-field > .cp-code {
+    padding: 0 11px;
+    background: var(--bg-input);
+    border: 1px solid var(--border);
+    border-radius: 8px;
+    color: var(--text-primary);
+    font-size: 0.95rem;
+}
+
+.cp-code:focus-within {
+    outline: 2px solid currentColor;
+    outline-offset: -2px;
+}
+
+.cp-code .cp-select {
+    position: absolute !important;
+    inset: 0;
+    width: 100% !important;
+    height: 100% !important;
+    margin: 0 !important;
+    padding: 0 !important;
+    border: 0 !important;
+    opacity: 0;
+    cursor: pointer;
+    font-size: 16px !important; /* iOS odaklanınca yakınlaştırmasın */
+}
+
+.cp-code .cp-select option,
+.cp-code .cp-select optgroup {
+    color: #111;
+    background: #fff;
+}
