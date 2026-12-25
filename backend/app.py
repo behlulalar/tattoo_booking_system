@@ -128,7 +128,7 @@ from loyalty_points import (
 import push_notifications as push_notif
 import staff_settings
 from customer_contact import (
-    is_placeholder_phone, make_placeholder_phone, normalize_instagram,
+    display_phone, is_placeholder_phone, make_placeholder_phone, normalize_instagram,
 )
 import os
 import random
@@ -342,12 +342,18 @@ def parse_mobile_number(phone):
     "+" ile baslamayan ama TR olarak gecerli olmayan bir girdi icin de
     uluslararasi yorum denenir.
 
+    Turk SABIT hatlari kabul edilmez (WhatsApp/cep bekleniyor). Eskiden "+"si
+    dusmus 10 haneli yurt disi numaralar (ör. 4366012345 = +43...) 0436'li bir
+    sabit hat sanilip basina 90 ekleniyordu.
+
     Gecersiz/ayristirilamayan girdi icin None doner.
     """
     raw = str(phone or '').strip()
     if not raw or '@' in raw:
         return None
 
+    if raw.startswith('00'):
+        raw = f'+{raw[2:]}'
     candidates = [(raw, None)] if raw.startswith('+') else [(raw, 'TR'), (f'+{raw}', None)]
     for value, region in candidates:
         try:
@@ -357,8 +363,14 @@ def parse_mobile_number(phone):
         if not phonenumbers.is_valid_number(parsed):
             continue
         e164_digits = phonenumbers.format_number(parsed, phonenumbers.PhoneNumberFormat.E164).lstrip('+')
-        if parsed.country_code == 90 and e164_digits.startswith('905'):
-            return e164_digits[2:]  # Turk numarasi: ciplak 10 hane
+        if parsed.country_code == 90:
+            if len(e164_digits) == 12 and e164_digits.startswith('905'):
+                return e164_digits[2:]  # Turk numarasi: ciplak 10 hane
+            continue
+        if _TR_MOBILE_RE.fullmatch(e164_digits):
+            # Kayit bicimi "+"siz oldugundan TR cep numarasiyla karisir
+            # (ör. Kuba +53, 10 hane); yanlis kisiye mesaj gitmesin.
+            continue
         return e164_digits
     return None
 
@@ -2297,8 +2309,9 @@ def _gcal_notify_cancelled_from_google(appointment_ids):
 
 
 def _phone_display_for_message(phone):
-    digits = ''.join(ch for ch in str(phone or '') if ch.isdigit())
-    return f"0{digits}" if len(digits) == 10 else (digits or 'Müşterimiz')
+    if is_placeholder_phone(phone):
+        return 'Müşterimiz'
+    return display_phone(phone) or 'Müşterimiz'
 
 
 def _gcal_notify_moved_from_google(moved):
@@ -2764,7 +2777,8 @@ def verify_code():
     if not phone or not code:
         return jsonify({'success': False, 'message': 'Telefon numarası ve doğrulama kodu gereklidir'}), 400
 
-    phone = str(phone).strip()
+    # send-code kodu normallestirilmis numarayla saklar; ayni bicimle aranmali.
+    phone = parse_mobile_number(phone) or str(phone).strip()
     if is_wapio_demo_mode():
         if str(code).strip() != "123456":
             return jsonify({'success': False, 'message': 'Demo doğrulama kodu yanlış (123456 olmalı)'}), 401
@@ -5018,7 +5032,7 @@ def update_appointment_status(appointment_id):
         customer_phone = appointment[4]  # c.phone
         date_str = appointment[0].strftime('%d.%m.%Y')  # appointment_date
         time_str = str(appointment[1])[:5]  # appointment_time
-        customer_name = (f"{appointment[5]} {appointment[6]}").strip() or f"0{customer_phone}"
+        customer_name = (f"{appointment[5]} {appointment[6]}").strip() or _phone_display_for_message(customer_phone)
         staff_name = appointment[7]  # staff_name
         tattoo_size = appointment[8]
         tattoo_area = appointment[9]
@@ -8286,7 +8300,8 @@ def customer_login():
         return jsonify({'success': False, 'message': 'Telefon numarası ve doğrulama kodu gerekli'}), 400
     
     # Verify code - Database tabanlı (worker'lar arası paylaşımlı)
-    phone = str(phone).strip()
+    # send-code kodu normallestirilmis numarayla saklar; ayni bicimle aranmali.
+    phone = parse_mobile_number(phone) or str(phone).strip()
     normalized_phone = normalize_phone_for_storage(phone)
     
     # Demo bypass kaldirildi — dogrulama kodu her zaman DB'den kontrol edilir.
