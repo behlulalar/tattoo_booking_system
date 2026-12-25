@@ -17,7 +17,8 @@
     <link rel="shortcut icon" type="image/png" href="img/logo.png" />
     <link rel="apple-touch-icon" href="img/pwa/apple-touch-180.png" />
     <link rel="stylesheet" href="mobile-safe.css?v=20260818131000" />
-    <link rel="stylesheet" href="admin.css?v=20261101150000" />
+    <link rel="stylesheet" href="admin.css?v=20261225170000" />
+    <link rel="stylesheet" href="country-phone.css?v=20261225170000" />
     <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.5.1/css/all.min.css">
     <link rel="stylesheet" href="vendor/flatpickr/flatpickr.min.css" />
     <script src="vendor/flatpickr/flatpickr.min.js"></script>
@@ -1268,7 +1269,7 @@
                         <div class="form-group">
                             <label for="manual-appt-phone">Telefon</label>
                             <div class="manual-appt-phone-wrap">
-                                <input type="tel" id="manual-appt-phone" maxlength="20" placeholder="5XX XXX XX XX veya +ülke kodu" autocomplete="off" />
+                                <input type="tel" id="manual-appt-phone" maxlength="22" placeholder="5XX XXX XX XX" autocomplete="off" />
                                 <div id="manual-appt-customer-suggest" class="manual-appt-suggest" hidden></div>
                             </div>
                             <p id="manual-appt-customer-hint" class="manual-appt-customer-hint" hidden></p>
@@ -1301,8 +1302,8 @@
                             <input type="number" id="manual-appt-duration" min="60" step="60" value="120" required />
                         </div>
                         <div class="form-group">
-                            <label for="manual-appt-price">Ücret (₺)</label>
-                            <input type="number" id="manual-appt-price" min="0" step="50" placeholder="0" />
+                            <label for="manual-appt-price">Ücret (₺) <span>*</span></label>
+                            <input type="text" inputmode="decimal" id="manual-appt-price" maxlength="14" autocomplete="off" placeholder="Örn. 1.500" required />
                         </div>
                     </div>
                     <div class="form-row-2">
@@ -1372,7 +1373,7 @@
                     <div class="form-row-2">
                         <div class="form-group">
                             <label for="edit-appt-phone">Telefon</label>
-                            <input type="tel" id="edit-appt-phone" maxlength="20" placeholder="Tel no yok" autocomplete="off" />
+                            <input type="tel" id="edit-appt-phone" maxlength="22" placeholder="5XX XXX XX XX" autocomplete="off" />
                         </div>
                         <div class="form-group">
                             <label for="edit-appt-instagram">Instagram <small>(telefon yoksa)</small></label>
@@ -1400,7 +1401,7 @@
                         </div>
                         <div class="form-group">
                             <label for="edit-appt-price">Ücret (₺)</label>
-                            <input type="number" id="edit-appt-price" min="0" step="50" placeholder="0" />
+                            <input type="text" inputmode="decimal" id="edit-appt-price" maxlength="14" autocomplete="off" placeholder="Örn. 1.500" />
                         </div>
                     </div>
                     <div class="form-row-2">
@@ -1659,7 +1660,8 @@
         </div>
     </div>
 
-    <script src="admin.js?v=20261102170000"></script>
+    <script src="country-phone.js?v=20261225170000"></script>
+    <script src="admin.js?v=20261225170000"></script>
 </body>
 
 </html>
