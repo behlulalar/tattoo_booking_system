@@ -35,6 +35,7 @@
     <link rel="apple-touch-icon" href="img/pwa/apple-touch-180.png" />
     <link rel="stylesheet" href="style.css?v=20261025130000" />
     <link rel="stylesheet" href="mobile-safe.css?v=20261007190000" />
+    <link rel="stylesheet" href="country-phone.css?v=20261225170000" />
     <!-- Google Font -->
     <link href="https://fonts.googleapis.com/css2?family=Montserrat:wght@300;400;500;600&display=swap" rel="stylesheet">
     <!-- Display font (splash + başlıklar) -->
@@ -167,15 +168,14 @@
                         <label for="phone">Telefon Numarası:</label>
                         <div class="phone-input-wrapper auth-phone-wrap">
                             <span class="phone-prefix" id="phone-prefix">+90</span>
-                            <input type="tel" id="phone" name="phone" placeholder="5XX XXX XX XX" maxlength="10" />
+                            <input type="tel" id="phone" name="phone" placeholder="5XX XXX XX XX" maxlength="22" />
                             <button type="button" class="phone-check-btn" id="phone-check-btn">
                                 ▶
                             </button>
                         </div>
                         <p class="help-text" id="phone-help-text">
-                            5 ile başlayan 10 haneli cep numarası girin (ör. 530 123 45 67). Başında 0 olmasın.
+                            5 ile başlayan 10 haneli cep numarası girin (ör. 530 123 45 67). Yurt dışı numarası için +90’a dokunup ülkeyi seçin.
                         </p>
-                        <button type="button" id="phone-intl-toggle" class="phone-intl-toggle">Yurt dışı numaram var</button>
 
                         <div class="consent-group">
                             <label class="consent-check">
@@ -473,7 +473,8 @@
     </footer>
 
     <script src="otp-autofill.js?v=20260826183000"></script>
-    <script src="app.js?v=20261025130000"></script>
+    <script src="country-phone.js?v=20261225170000"></script>
+    <script src="app.js?v=20261225170000"></script>
 </body>
 
 </html>

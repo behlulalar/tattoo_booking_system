@@ -471,27 +471,31 @@ function bindTrMobileInput(el) {
   });
 }
 
-/** Manuel randevu telefonu: "+" ile baslarsa serbest yurt disi girisi,
- * aksi halde eskisi gibi Turk cep numarasi filtresi (bindTrMobileInput
- * ile ayni mantik). login-phone/staff-phone (personel alanlari) bilerek
- * bu istisnayi almiyor, sadece musteri telefonu icin gecerli. */
-function bindManualApptPhoneInput(el) {
-  if (!el || el.dataset.manualPhoneBound === '1') return;
-  el.dataset.manualPhoneBound = '1';
-  el.setAttribute('inputmode', 'tel');
-  el.setAttribute('maxlength', '20');
-  el.addEventListener('input', () => {
-    if (el.value.trim().startsWith('+')) return; // yurt disi: filtrelenmez
-    const parsed = parseTrMobile(el.value);
-    if (parsed) {
-      el.value = parsed;
-      return;
-    }
-    let d = String(el.value || '').replace(/\D/g, '');
-    if (d.startsWith('90')) d = d.slice(2);
-    if (d.startsWith('0')) d = d.replace(/^0+/, '');
-    el.value = d.slice(0, 10);
-  });
+/** Randevu formlarındaki telefon alanı: ülke kodu seçicili (country-phone.js). */
+function apptPhoneField(id) {
+  return window.CountryPhone.mount($(id));
+}
+
+/** Kayıtlı müşteri numarasını, telefon alanının `key` biçimine çevirir. */
+function customerPhoneKey(phone) {
+  const { code, text } = window.CountryPhone.split(phone);
+  return window.CountryPhone.evaluate(code, text).key;
+}
+
+/** "1500", "1.500", "1.500,50" -> sayı. Boş -> null, anlaşılmayan yazım -> NaN. */
+function parsePriceInput(value) {
+  const v = String(value || '').replace(/[\s₺]|TL/gi, '');
+  if (!v) return null;
+  if (/^\d+$/.test(v)) return Number(v);
+  if (/^[1-9]\d{0,2}(\.\d{3})+(,\d{1,2})?$/.test(v)) return Number(v.replace(/\./g, '').replace(',', '.'));
+  if (/^[1-9]\d{0,2}(,\d{3})+$/.test(v)) return Number(v.replace(/,/g, ''));
+  if (/^\d+[.,]\d{1,2}$/.test(v)) return Number(v.replace(',', '.'));
+  return NaN;
+}
+
+function formatPriceInput(price) {
+  const n = Number(price);
+  return n > 0 ? n.toLocaleString('tr-TR', { maximumFractionDigits: 2 }) : '';
 }
 
 function updateSidebarStaffInfo(partial) {
@@ -1533,6 +1537,8 @@ async function loadManualAppointmentTimeSlots({ force = false } = {}) {
     // Önceki seçim hâlâ uygunsa koru.
     if (prevTime && slots.includes(prevTime)) timeSel.value = prevTime;
     timeSel.disabled = false;
+    // Korunan saat yeni tarihte geçmişte kalmış olabilir (ör. yarın -> bugün).
+    syncManualApptPastNotice();
   } catch (e) {
     if (seq !== _manualApptSlotsSeq) return;
     _manualApptSlotsKey = '';
@@ -1551,6 +1557,7 @@ function openManualAppointmentModal(prefill = null) {
   const pre = prefill && prefill.requestId ? prefill : null;
   _manualApptTattooRequestId = pre ? pre.requestId : null;
   $('manual-appointment-form')?.reset();
+  apptPhoneField('manual-appt-phone')?.set('');
   if ($('manual-appt-duration')) $('manual-appt-duration').value = '120';
   if ($('manual-appt-whatsapp')) $('manual-appt-whatsapp').checked = true;
   _manualApptWaAutoOff = false;
@@ -1577,9 +1584,7 @@ function openManualAppointmentModal(prefill = null) {
     return loadManualAppointmentTimeSlots({ force: true });
   });
   if (pre) {
-    const parsed = parseTrMobile(pre.phone);
-    const digits = String(pre.phone || '').replace(/\D/g, '');
-    if ($('manual-appt-phone')) $('manual-appt-phone').value = parsed || (digits ? `+${digits}` : '');
+    apptPhoneField('manual-appt-phone')?.set(pre.phone);
     if ($('manual-appt-name')) $('manual-appt-name').value = pre.name || '';
     if ($('manual-appt-surname')) $('manual-appt-surname').value = pre.surname || '';
     const hint = $('manual-appt-customer-hint');
@@ -1603,11 +1608,18 @@ function closeManualAppointmentModal() {
 
 let _manualApptLookupTimer = null;
 let _manualApptLookupSeq = 0;
-let _manualApptFilledFromSuggest = null;
+// Öneri listesinden seçilen kayıtlı müşteri (id'si kayıtla birlikte gönderilir).
+let _manualApptSelected = null;
+
+function clearManualApptSelection() {
+  _manualApptSelected = null;
+  if ($('manual-appt-name')) $('manual-appt-name').value = '';
+  if ($('manual-appt-surname')) $('manual-appt-surname').value = '';
+}
 
 function resetManualApptCustomerSuggest() {
   clearTimeout(_manualApptLookupTimer);
-  _manualApptFilledFromSuggest = null;
+  _manualApptSelected = null;
   const box = $('manual-appt-customer-suggest');
   const hint = $('manual-appt-customer-hint');
   if (box) {
@@ -1640,19 +1652,11 @@ function hideManualApptSuggestBox(boxId) {
 }
 
 function applyManualApptCustomer(customer) {
-  // Turk numarasi -> ciplak 10 hane (eskisi gibi). Yurt disi numara ise
-  // (parseTrMobile basarisiz) son 10 haneyi almak yanlis bir numara
-  // uretiyordu — bunun yerine tam numarayi "+" ile geri koyuyoruz ki
-  // hem alanda dogru gorunsun hem de gonderim mantigi onu uluslararasi
-  // olarak tanisin.
-  const trPhone = parseTrMobile(customer.phone);
-  const rawDigits = String(customer.phone || '').replace(/\D/g, '');
-  const phone = trPhone || (rawDigits ? `+${rawDigits}` : '');
-  if ($('manual-appt-phone')) $('manual-appt-phone').value = phone;
+  apptPhoneField('manual-appt-phone')?.set(customer.phone);
   if ($('manual-appt-instagram')) $('manual-appt-instagram').value = customer.instagram ? `@${customer.instagram}` : '';
   if ($('manual-appt-name')) $('manual-appt-name').value = formatPersonName(customer.name || '');
   if ($('manual-appt-surname')) $('manual-appt-surname').value = formatPersonName(customer.surname || '');
-  _manualApptFilledFromSuggest = phone || `@${customer.instagram || ''}`;
+  _manualApptSelected = customer;
   hideManualApptSuggestList();
   const hint = $('manual-appt-customer-hint');
   if (hint) {
@@ -1691,17 +1695,16 @@ function renderManualApptSuggestions(customers, boxId = 'manual-appt-customer-su
 }
 
 async function lookupManualApptCustomers() {
-  const phoneEl = $('manual-appt-phone');
   const hint = $('manual-appt-customer-hint');
-  const digits = parseTrMobile(phoneEl?.value) || String(phoneEl?.value || '').replace(/\D/g, '');
-  if (_manualApptFilledFromSuggest && digits !== _manualApptFilledFromSuggest) {
-    _manualApptFilledFromSuggest = null;
-    if ($('manual-appt-name')) $('manual-appt-name').value = '';
-    if ($('manual-appt-surname')) $('manual-appt-surname').value = '';
-  }
-  if (digits.length < 3) {
+  const phone = apptPhoneField('manual-appt-phone').value();
+  const digits = phone.key;
+  // Seçilen müşterinin numarası değiştirildiyse artık o müşteri değildir. Telefonsuz
+  // müşteride seçim korunur: yazılan numara o kayda eklenir.
+  const selectedKey = customerPhoneKey(_manualApptSelected?.phone);
+  if (selectedKey && digits !== selectedKey) clearManualApptSelection();
+  if (phone.national.length < 3) {
     hideManualApptSuggestBox('manual-appt-customer-suggest');
-    if (hint) { hint.hidden = true; hint.textContent = ''; }
+    if (hint && !_manualApptSelected) { hint.hidden = true; hint.textContent = ''; }
     return;
   }
   const seq = ++_manualApptLookupSeq;
@@ -1715,7 +1718,12 @@ async function lookupManualApptCustomers() {
   hideManualApptSuggestBox('manual-appt-name-suggest');
   renderManualApptSuggestions(customers, 'manual-appt-customer-suggest');
   if (!hint) return;
-  if (digits.length === 10 && !customers.length) {
+  if (phone.valid && !customers.length && _manualApptSelected && !selectedKey) {
+    hint.hidden = false;
+    hint.classList.remove('is-new');
+    hint.classList.add('is-found');
+    hint.textContent = 'Bu numara seçilen müşterinin kaydına eklenecek';
+  } else if (phone.valid && !customers.length) {
     hint.hidden = false;
     hint.classList.remove('is-found');
     hint.classList.add('is-new');
@@ -1733,6 +1741,12 @@ async function lookupManualApptCustomers() {
 
 async function lookupManualApptByInstagram() {
   const value = ($('manual-appt-instagram')?.value || '').trim();
+  const typed = value.replace(/^@/, '').toLowerCase();
+  // Yalnızca Instagram adıyla tanınan müşteride ad değiştiyse seçim geçersizdir.
+  if (typed && _manualApptSelected?.instagram && !_manualApptSelected.phone
+      && typed !== _manualApptSelected.instagram) {
+    clearManualApptSelection();
+  }
   if (value.replace('@', '').length < 2) {
     hideManualApptSuggestBox('manual-appt-customer-suggest');
     return;
@@ -1779,13 +1793,6 @@ function scheduleManualApptNameLookup(openList = false) {
   }, openList ? 0 : 180);
 }
 
-/** Yurt disi manuel randevu numarasi icin kaba sekil kontrolu — gercek
- * dogrulama backend'de (phonenumbers kutuphanesi) yapiliyor. */
-function isPlausibleIntlPhoneAdmin(value) {
-  const v = String(value || '').trim();
-  return /^\+[1-9]\d{7,14}$/.test(v.replace(/[\s()-]/g, ''));
-}
-
 // Manuel randevu gönderimi: 25 sn süre sınırı + bağlantı hatasında bir kez
 // tekrar. Tekrar güvenli: aynı sanatçıya çakışan randevuyu veritabanı reddeder.
 async function postManualAppointment(body) {
@@ -1799,7 +1806,7 @@ async function postManualAppointment(body) {
   if (result.data?.networkError) {
     await new Promise((r) => setTimeout(r, 1500));
     const retry = await send();
-    if (retry.status === 409 && retry.data?.code !== 'name_mismatch') {
+    if (retry.status === 409 && !retry.data?.code) {
       // İlk istek aslında ulaşmış ve randevu oluşmuş olabilir.
       retry.data = {
         ...retry.data,
@@ -1817,11 +1824,9 @@ async function postManualAppointment(body) {
 async function submitManualAppointment(e) {
   e.preventDefault();
   const errEl = $('manual-appt-error');
-  const rawPhone = ($('manual-appt-phone')?.value || '').trim();
-  const isIntlPhone = rawPhone.startsWith('+');
-  const phone = isIntlPhone
-    ? (isPlausibleIntlPhoneAdmin(rawPhone) ? rawPhone.replace(/\D/g, '') : '')
-    : normalizePhone10(rawPhone);
+  const phoneField = apptPhoneField('manual-appt-phone');
+  const phoneValue = phoneField.value();
+  const phone = phoneValue.valid ? phoneValue.value : '';
   const instagram = ($('manual-appt-instagram')?.value || '').trim();
   const name = formatPersonName($('manual-appt-name')?.value || '');
   const surname = formatPersonName($('manual-appt-surname')?.value || '');
@@ -1830,17 +1835,12 @@ async function submitManualAppointment(e) {
     : ($('manual-appt-date')?.value || '');
   const time = $('manual-appt-time')?.value;
   const duration = parseInt($('manual-appt-duration')?.value || '0', 10);
-  const price = parseFloat($('manual-appt-price')?.value || '0') || 0;
+  const price = parsePriceInput($('manual-appt-price')?.value);
   const sendWhatsapp = $('manual-appt-whatsapp')?.checked !== false;
   const staffId = getManualApptStaffId();
 
-  if (rawPhone && !phone) {
-    if (errEl) {
-      errEl.textContent = isIntlPhone
-        ? 'Geçerli bir numara girin, ülke koduyla birlikte (ör. +44 7911 123456)'
-        : 'Geçerli cep numarası girin (5XX XXX XX XX, başında 0 yok) — yurt dışı için + ile başlayın';
-      errEl.style.display = 'block';
-    }
+  if (!phoneValue.empty && !phone) {
+    if (errEl) { errEl.textContent = phoneField.errorMessage(); errEl.style.display = 'block'; }
     return;
   }
   if (!phone && !instagram) {
@@ -1857,6 +1857,13 @@ async function submitManualAppointment(e) {
   }
   if (!duration || duration < 60 || duration % 60 !== 0) {
     if (errEl) { errEl.textContent = 'Süre 60\'ın katı olmalı'; errEl.style.display = 'block'; }
+    return;
+  }
+  if (!(price > 0)) {
+    if (errEl) {
+      errEl.textContent = price === null ? 'Ücret girin (gelir raporu için zorunlu)' : 'Geçerli bir ücret girin (ör. 1.500)';
+      errEl.style.display = 'block';
+    }
     return;
   }
 
@@ -1878,6 +1885,8 @@ async function submitManualAppointment(e) {
   if (phone) body.phone = phone;
   if (instagram) body.instagram = instagram;
   if (staffId) body.staff_id = staffId;
+  const selectedCustomer = _manualApptSelected;
+  if (selectedCustomer?.id) body.customer_id = selectedCustomer.id;
   const linkedRequestId = _manualApptTattooRequestId;
   if (linkedRequestId) body.tattoo_request_id = linkedRequestId;
 
@@ -1888,19 +1897,28 @@ async function submitManualAppointment(e) {
   let ok, data, status;
   try {
     ({ ok, data, status } = await postManualAppointment(body));
-    // Numara/Instagram başka adla kayıtlıysa: personele sor, sonra tekrar gönder.
-    if (!ok && data?.code === 'name_mismatch') {
+    // Bilgiler kayıttakinden farklıysa: personele sor, sonra tekrar gönder.
+    while (!ok && ((data?.code === 'name_mismatch' && body.update_name === undefined)
+        || (data?.code === 'instagram_mismatch' && body.update_instagram === undefined))) {
       if (creatingOverlay) creatingOverlay.style.display = 'none';
-      const oldFull = `${data.existing_name || ''} ${data.existing_surname || ''}`.trim();
-      const contact = phone || (instagram ? `@${instagram.replace(/^@/, '')}` : '');
-      const choice = await askNameMismatch(contact, oldFull, `${name} ${surname}`.trim());
-      if (choice === null) {
-        data = { success: false, message: 'Telefon / Instagram bilgisini kontrol edin.' };
-      } else {
+      if (data.code === 'name_mismatch') {
+        const oldFull = `${data.existing_name || ''} ${data.existing_surname || ''}`.trim();
+        const contact = formatPhoneDisplay(phone) || (instagram ? `@${instagram.replace(/^@/, '')}` : '');
+        const choice = await askNameMismatch(contact, oldFull, `${name} ${surname}`.trim());
+        if (choice === null) {
+          data = { success: false, message: 'Telefon / Instagram bilgisini kontrol edin.' };
+          break;
+        }
         body.update_name = choice;
-        if (creatingOverlay) creatingOverlay.style.display = 'flex';
-        ({ ok, data, status } = await postManualAppointment(body));
+      } else {
+        body.update_instagram = await customConfirm(
+          'Instagram adı farklı',
+          `Bu müşteri @${data.existing_instagram} olarak kayıtlı, formda @${instagram.replace(/^@/, '')} yazıyor. `
+          + 'Onayla: kayıt güncellenir. Vazgeç: kayıtlı Instagram adı korunur. Randevu iki durumda da oluşturulur.',
+        );
       }
+      if (creatingOverlay) creatingOverlay.style.display = 'flex';
+      ({ ok, data, status } = await postManualAppointment(body));
     }
   } finally {
     if (creatingOverlay) creatingOverlay.style.display = 'none';
@@ -1910,6 +1928,7 @@ async function submitManualAppointment(e) {
   if (!ok || !data.success) {
     // Basarisizsa formu tekrar ac, girilen bilgiler kaybolmasin.
     $('manual-appointment-overlay') && ($('manual-appointment-overlay').style.display = 'flex');
+    _manualApptSelected = selectedCustomer; // modal kapanırken sıfırlanmıştı
     if (errEl) {
       errEl.textContent = data?.message || 'Randevu oluşturulamadı';
       errEl.style.display = 'block';
@@ -2099,7 +2118,7 @@ function openEditAppointmentModal(appointment) {
 
   _editApptOriginalStaffId = appointment.staff?.id != null ? parseInt(appointment.staff.id, 10) : null;
   if ($('edit-appt-id')) $('edit-appt-id').value = appointment.id;
-  if ($('edit-appt-phone')) $('edit-appt-phone').value = appointment.customer?.phone || '';
+  apptPhoneField('edit-appt-phone')?.set(appointment.customer?.phone);
   if ($('edit-appt-instagram')) $('edit-appt-instagram').value = appointment.customer?.instagram ? `@${appointment.customer.instagram}` : '';
   if ($('edit-appt-name')) $('edit-appt-name').value = formatPersonName(appointment.customer?.name || '');
   if ($('edit-appt-surname')) $('edit-appt-surname').value = formatPersonName(appointment.customer?.surname || '');
@@ -2112,7 +2131,7 @@ function openEditAppointmentModal(appointment) {
     durInput.step = hourly ? '60' : '1';
     durInput.value = _editApptOriginalDuration;
   }
-  if ($('edit-appt-price')) $('edit-appt-price').value = parseFloat(appointment.price || 0) || '';
+  if ($('edit-appt-price')) $('edit-appt-price').value = formatPriceInput(appointment.price);
 
   overlay.style.display = 'flex';
   document.documentElement.classList.add('manual-appt-modal-open');
@@ -2144,11 +2163,9 @@ async function submitEditAppointment(e) {
   e.preventDefault();
   const errEl = $('edit-appt-error');
   const apptId = $('edit-appt-id')?.value;
-  const rawPhone = ($('edit-appt-phone')?.value || '').trim();
-  const isIntlPhone = rawPhone.startsWith('+');
-  const phone = isIntlPhone
-    ? (isPlausibleIntlPhoneAdmin(rawPhone) ? rawPhone.replace(/\D/g, '') : '')
-    : normalizePhone10(rawPhone);
+  const phoneField = apptPhoneField('edit-appt-phone');
+  const phoneValue = phoneField.value();
+  const phone = phoneValue.valid ? phoneValue.value : '';
   const instagram = ($('edit-appt-instagram')?.value || '').trim();
   const name = formatPersonName($('edit-appt-name')?.value || '');
   const surname = formatPersonName($('edit-appt-surname')?.value || '');
@@ -2157,17 +2174,12 @@ async function submitEditAppointment(e) {
     : ($('edit-appt-date')?.value || '');
   const time = $('edit-appt-time')?.value;
   const duration = parseInt($('edit-appt-duration')?.value || '0', 10);
-  const price = parseFloat($('edit-appt-price')?.value || '0') || 0;
+  const price = parsePriceInput($('edit-appt-price')?.value) ?? 0;
   const staffId = getEditApptStaffId();
 
   if (!apptId) return;
-  if (rawPhone && !phone) {
-    if (errEl) {
-      errEl.textContent = isIntlPhone
-        ? 'Geçerli bir numara girin, ülke koduyla birlikte (ör. +44 7911 123456)'
-        : 'Geçerli cep numarası girin (5XX XXX XX XX)';
-      errEl.style.display = 'block';
-    }
+  if (!phoneValue.empty && !phone) {
+    if (errEl) { errEl.textContent = phoneField.errorMessage(); errEl.style.display = 'block'; }
     return;
   }
   if (!phone && !instagram) {
@@ -2184,6 +2196,10 @@ async function submitEditAppointment(e) {
   }
   if (!duration || (duration !== _editApptOriginalDuration && (duration < 60 || duration % 60 !== 0))) {
     if (errEl) { errEl.textContent = 'Süre 60\'ın katı olmalı'; errEl.style.display = 'block'; }
+    return;
+  }
+  if (Number.isNaN(price)) {
+    if (errEl) { errEl.textContent = 'Geçerli bir ücret girin (ör. 1.500)'; errEl.style.display = 'block'; }
     return;
   }
 
@@ -3054,7 +3070,7 @@ function formatPhoneDisplay(phone) {
   const parsed = parseTrMobile(phone);
   if (parsed) return `0${formatPhonePretty(parsed)}`;
   const d = String(phone || '').replace(/\D/g, '');
-  return d || '';
+  return d ? `+${d}` : '';
 }
 
 // Telefonu olmayan musteri: numara yerine @instagram, o da yoksa "Tel no yok".
@@ -5325,7 +5341,7 @@ document.addEventListener('DOMContentLoaded', async () => {
   });
   $('manual-appt-phone')?.addEventListener('focus', () => {
     hideManualApptSuggestBox('manual-appt-name-suggest');
-    if (($('manual-appt-phone')?.value || '').replace(/\D/g, '').length >= 3) {
+    if (apptPhoneField('manual-appt-phone').value().national.length >= 3) {
       scheduleManualApptCustomerLookup();
     }
   });
@@ -5352,7 +5368,7 @@ document.addEventListener('DOMContentLoaded', async () => {
   $('manual-appt-time')?.addEventListener('change', syncManualApptPastNotice);
 
   // Randevu düzenleme modalı
-  bindManualApptPhoneInput($('edit-appt-phone'));
+  apptPhoneField('edit-appt-phone');
   $('close-edit-appointment-btn')?.addEventListener('click', closeEditAppointmentModal);
   $('cancel-edit-appointment-btn')?.addEventListener('click', closeEditAppointmentModal);
   $('edit-appointment-overlay')?.addEventListener('click', (e) => {
@@ -5504,7 +5520,14 @@ document.addEventListener('DOMContentLoaded', async () => {
 
   initAdminPwa();
   ['login-phone', 'staff-phone'].forEach((id) => bindTrMobileInput($(id)));
-  bindManualApptPhoneInput($('manual-appt-phone'));
+  apptPhoneField('manual-appt-phone');
+  // Yazılan tutar alandan çıkınca "50.000" biçiminde gösterilir (yanlış okunmasın).
+  ['manual-appt-price', 'edit-appt-price'].forEach((id) => {
+    $(id)?.addEventListener('blur', (e) => {
+      const price = parsePriceInput(e.target.value);
+      if (price > 0) e.target.value = formatPriceInput(price);
+    });
+  });
 
   // Tarayıcı: F5 ile devam. PWA: Beni hatırla varsa uygulamayı açınca panele gir.
   const token = getAdminToken();

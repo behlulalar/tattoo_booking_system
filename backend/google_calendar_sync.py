@@ -25,7 +25,7 @@ from datetime import date, datetime, timedelta, timezone, time as dt_time
 import psycopg2
 
 from config import DATABASE_CONFIG, get_google_calendar_config
-from customer_contact import extract_instagram, is_placeholder_phone
+from customer_contact import display_phone, extract_instagram, is_placeholder_phone
 from error_codes import E_GCAL_001, E_GCAL_002, E_GCAL_003, E_GCAL_004
 from logging_setup import log_error
 from whatsapp_messages import format_try
@@ -1085,12 +1085,7 @@ def _time_off_window(off_date, start_time, end_time):
 def _phone_display(phone):
     if not phone or is_placeholder_phone(phone):
         return '-'
-    p = ''.join(ch for ch in str(phone).strip() if ch.isdigit())
-    if len(p) == 10:
-        return f'0{p}'
-    if len(p) == 11 and p.startswith('0'):
-        return p
-    return str(phone).strip()
+    return display_phone(phone)
 
 
 def _label_from_map(value, mapping):

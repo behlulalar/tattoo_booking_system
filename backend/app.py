@@ -128,8 +128,9 @@ from loyalty_points import (
 import push_notifications as push_notif
 import staff_settings
 from customer_contact import (
-    is_placeholder_phone, make_placeholder_phone, normalize_instagram,
+    display_phone, is_placeholder_phone, make_placeholder_phone, normalize_instagram,
 )
+import math
 import os
 import random
 import time
@@ -342,12 +343,18 @@ def parse_mobile_number(phone):
     "+" ile baslamayan ama TR olarak gecerli olmayan bir girdi icin de
     uluslararasi yorum denenir.
 
+    Turk SABIT hatlari kabul edilmez (WhatsApp/cep bekleniyor). Eskiden "+"si
+    dusmus 10 haneli yurt disi numaralar (ör. 4366012345 = +43...) 0436'li bir
+    sabit hat sanilip basina 90 ekleniyordu.
+
     Gecersiz/ayristirilamayan girdi icin None doner.
     """
     raw = str(phone or '').strip()
     if not raw or '@' in raw:
         return None
 
+    if raw.startswith('00'):
+        raw = f'+{raw[2:]}'
     candidates = [(raw, None)] if raw.startswith('+') else [(raw, 'TR'), (f'+{raw}', None)]
     for value, region in candidates:
         try:
@@ -357,8 +364,14 @@ def parse_mobile_number(phone):
         if not phonenumbers.is_valid_number(parsed):
             continue
         e164_digits = phonenumbers.format_number(parsed, phonenumbers.PhoneNumberFormat.E164).lstrip('+')
-        if parsed.country_code == 90 and e164_digits.startswith('905'):
-            return e164_digits[2:]  # Turk numarasi: ciplak 10 hane
+        if parsed.country_code == 90:
+            if len(e164_digits) == 12 and e164_digits.startswith('905'):
+                return e164_digits[2:]  # Turk numarasi: ciplak 10 hane
+            continue
+        if _TR_MOBILE_RE.fullmatch(e164_digits):
+            # Kayit bicimi "+"siz oldugundan TR cep numarasiyla karisir
+            # (ör. Kuba +53, 10 hane); yanlis kisiye mesaj gitmesin.
+            continue
         return e164_digits
     return None
 
@@ -2297,8 +2310,9 @@ def _gcal_notify_cancelled_from_google(appointment_ids):
 
 
 def _phone_display_for_message(phone):
-    digits = ''.join(ch for ch in str(phone or '') if ch.isdigit())
-    return f"0{digits}" if len(digits) == 10 else (digits or 'Müşterimiz')
+    if is_placeholder_phone(phone):
+        return 'Müşterimiz'
+    return display_phone(phone) or 'Müşterimiz'
 
 
 def _gcal_notify_moved_from_google(moved):
@@ -2764,7 +2778,8 @@ def verify_code():
     if not phone or not code:
         return jsonify({'success': False, 'message': 'Telefon numarası ve doğrulama kodu gereklidir'}), 400
 
-    phone = str(phone).strip()
+    # send-code kodu normallestirilmis numarayla saklar; ayni bicimle aranmali.
+    phone = parse_mobile_number(phone) or str(phone).strip()
     if is_wapio_demo_mode():
         if str(code).strip() != "123456":
             return jsonify({'success': False, 'message': 'Demo doğrulama kodu yanlış (123456 olmalı)'}), 401
@@ -4202,6 +4217,63 @@ def admin_lookup_customers():
         release_db_connection(conn)
 
 
+def _resolve_manual_appt_customer(cursor, phone, instagram, selected_id=None):
+    """Manuel randevunun yazılacağı mevcut müşteriyi bulur.
+
+    Dönüş: (müşteri_id | None, telefon_eklensin_mi, çakışma_mesajı | None).
+    Telefonsuz (yer tutucu numaralı) müşteriye numara girilirse yeni kayıt açılmaz,
+    numara aynı kayda eklenir: geçmiş randevular ve puanlar bölünmez. Bilgiler iki
+    ayrı müşteriye işaret ediyorsa tahmin edilmez, personele bildirilir.
+    """
+    def label(row):
+        full = f"{row[1] or ''} {row[2] or ''}".strip() or 'adsız müşteri'
+        return full if is_placeholder_phone(row[3]) else f'{full} ({display_phone(row[3])})'
+
+    by_phone = find_customer_by_phone(cursor, phone) if phone else None
+
+    by_instagram = None
+    if instagram:
+        cursor.execute(
+            "SELECT id, name, surname, phone FROM customers WHERE instagram = %s ORDER BY id LIMIT 1",
+            (instagram,),
+        )
+        by_instagram = cursor.fetchone()
+
+    # Yalnızca telefonsuz müşteride seçim belirleyicidir; diğerlerini telefon tanımlar.
+    selected = None
+    if selected_id:
+        cursor.execute(
+            "SELECT id, name, surname, phone FROM customers WHERE id = %s", (selected_id,)
+        )
+        selected = cursor.fetchone()
+        if selected and not is_placeholder_phone(selected[3]):
+            selected = None
+
+    if by_phone:
+        target = by_phone
+        if selected and selected[0] != by_phone[0]:
+            return None, False, (
+                f'Bu telefon başka bir müşteride kayıtlı: {label(by_phone)}. '
+                'Listeden o müşteriyi seçin veya numarayı kontrol edin.'
+            )
+    else:
+        target = selected or by_instagram
+        if phone and target and not is_placeholder_phone(target[3]):
+            return None, False, (
+                f'Bu Instagram adı başka bir müşteride kayıtlı: {label(target)}. '
+                'Numarayı veya Instagram adını kontrol edin.'
+            )
+
+    if by_instagram and target and by_instagram[0] != target[0]:
+        return None, False, (
+            f'Bu Instagram adı başka bir müşteride kayıtlı: {label(by_instagram)}. '
+            'Instagram adını kontrol edin.'
+        )
+    if not target:
+        return None, False, None
+    return target[0], bool(phone and not by_phone), None
+
+
 @app.route('/api/admin/appointments/manual', methods=['POST'])
 @limiter.exempt
 @token_required
@@ -4223,6 +4295,16 @@ def admin_create_manual_appointment():
     update_name = None if update_name_raw is None else (
         update_name_raw not in (False, 'false', 0, '0')
     )
+    # Aynı kural kayıtlı Instagram adı için (409 instagram_mismatch).
+    update_instagram_raw = data.get('update_instagram')
+    update_instagram = None if update_instagram_raw is None else (
+        update_instagram_raw not in (False, 'false', 0, '0')
+    )
+    # Öneri listesinden seçilen kayıtlı müşteri (telefonsuz müşteriye numara eklenebilsin).
+    try:
+        selected_customer_id = int(data.get('customer_id') or 0) or None
+    except (TypeError, ValueError):
+        selected_customer_id = None
 
     try:
         duration_minutes = int(data.get('duration_minutes') or 0)
@@ -4258,8 +4340,8 @@ def admin_create_manual_appointment():
         return jsonify({'success': False, 'message': 'Süre 60 dakikanın katı olmalı (örn. 60, 120, 180)'}), 400
     if status not in ('pending', 'confirmed'):
         status = 'confirmed'
-    if price < 0:
-        price = 0
+    if not math.isfinite(price) or price <= 0:
+        return jsonify({'success': False, 'message': 'Ücret zorunludur (0’dan büyük bir tutar girin)'}), 400
 
     phone = None
     if phone_raw:
@@ -4321,21 +4403,22 @@ def admin_create_manual_appointment():
                 'message': 'Seçilen saat takvimde uygun değil veya dolu. Lütfen listeden başka saat seçin.'
             }), 409
 
-        if phone:
-            existing = find_customer_by_phone(cursor, phone)
-        else:
-            # Telefonsuz musteri Instagram adiyla taninir: ayni ad varsa ayni kayit.
+        target_id, attach_phone, conflict_message = _resolve_manual_appt_customer(
+            cursor, phone, instagram, selected_customer_id
+        )
+        if conflict_message:
+            conn.rollback()
+            return jsonify({
+                'success': False,
+                'code': 'customer_conflict',
+                'message': conflict_message,
+            }), 409
+        if target_id:
             cursor.execute(
-                "SELECT id FROM customers WHERE instagram = %s ORDER BY id LIMIT 1",
-                (instagram,),
+                "SELECT name, surname, instagram FROM customers WHERE id = %s FOR UPDATE",
+                (target_id,),
             )
-            existing = cursor.fetchone()
-        if existing:
-            cursor.execute(
-                "SELECT name, surname FROM customers WHERE id = %s",
-                (existing[0],),
-            )
-            old_name, old_surname = cursor.fetchone()
+            old_name, old_surname, old_instagram = cursor.fetchone()
             old_name = (old_name or '').strip()
             old_surname = (old_surname or '').strip()
             name_differs = bool(old_name or old_surname) and (
@@ -4353,15 +4436,33 @@ def admin_create_manual_appointment():
                     'existing_name': old_name,
                     'existing_surname': old_surname,
                 }), 409
+            if (
+                instagram and old_instagram and instagram != old_instagram
+                and update_instagram is None
+            ):
+                conn.rollback()
+                return jsonify({
+                    'success': False,
+                    'code': 'instagram_mismatch',
+                    'message': f'Bu müşterinin kayıtlı Instagram adı farklı: @{old_instagram}',
+                    'existing_instagram': old_instagram,
+                }), 409
             overwrite = bool(update_name) or not (old_name or old_surname)
+            new_instagram = old_instagram
+            if instagram and (update_instagram or not old_instagram):
+                new_instagram = instagram
             cursor.execute("""
                 UPDATE customers
                    SET name = CASE WHEN %s THEN %s ELSE name END,
                        surname = CASE WHEN %s THEN %s ELSE surname END,
-                       instagram = COALESCE(%s, instagram)
+                       instagram = %s,
+                       phone = CASE WHEN %s THEN %s ELSE phone END
                 WHERE id = %s
                 RETURNING id, phone, name, surname, instagram
-            """, (overwrite, name, overwrite, surname, instagram, existing[0]))
+            """, (
+                overwrite, name, overwrite, surname, new_instagram,
+                attach_phone, phone, target_id,
+            ))
         else:
             cursor.execute("""
                 INSERT INTO customers (phone, name, surname, instagram)
@@ -5018,7 +5119,7 @@ def update_appointment_status(appointment_id):
         customer_phone = appointment[4]  # c.phone
         date_str = appointment[0].strftime('%d.%m.%Y')  # appointment_date
         time_str = str(appointment[1])[:5]  # appointment_time
-        customer_name = (f"{appointment[5]} {appointment[6]}").strip() or f"0{customer_phone}"
+        customer_name = (f"{appointment[5]} {appointment[6]}").strip() or _phone_display_for_message(customer_phone)
         staff_name = appointment[7]  # staff_name
         tattoo_size = appointment[8]
         tattoo_area = appointment[9]
@@ -8286,7 +8387,8 @@ def customer_login():
         return jsonify({'success': False, 'message': 'Telefon numarası ve doğrulama kodu gerekli'}), 400
     
     # Verify code - Database tabanlı (worker'lar arası paylaşımlı)
-    phone = str(phone).strip()
+    # send-code kodu normallestirilmis numarayla saklar; ayni bicimle aranmali.
+    phone = parse_mobile_number(phone) or str(phone).strip()
     normalized_phone = normalize_phone_for_storage(phone)
     
     # Demo bypass kaldirildi — dogrulama kodu her zaman DB'den kontrol edilir.

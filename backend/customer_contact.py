@@ -26,6 +26,23 @@ def is_placeholder_phone(phone):
     return len(digits) == 10 and digits.startswith('1')
 
 
+def display_phone(phone):
+    """Kayıtlı numaranın okunur hali: TR cep '05XXXXXXXXX', yurt dışı '+<ülke kodu><numara>'.
+
+    Yurt dışı numaralar ülke kodu dahil rakamlarla ve '+' olmadan saklanır; başlarına
+    '0' eklemek numarayı bozar.
+    """
+    raw = str(phone or '').strip()
+    digits = ''.join(ch for ch in raw if ch.isdigit())
+    if not digits or raw.startswith('0') or '@' in raw:
+        return raw
+    if len(digits) == 12 and digits.startswith('905'):
+        digits = digits[2:]
+    if len(digits) == 10 and digits.startswith('5'):
+        return f'0{digits}'
+    return f'+{digits}'
+
+
 def make_placeholder_phone(seed=None):
     """Yer tutucu numara üretir; seed verilirse aynı seed aynı numarayı verir."""
     seed = seed or uuid.uuid4().hex

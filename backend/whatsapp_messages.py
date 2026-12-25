@@ -8,7 +8,7 @@ import random
 import re
 
 from config import SITE_CONFIG, get_evolution_config
-from customer_contact import NO_PHONE_LABEL, is_placeholder_phone
+from customer_contact import NO_PHONE_LABEL, display_phone, is_placeholder_phone
 
 MESSAGE_SETTINGS_FILE = os.path.join(os.path.dirname(__file__), 'message_settings.json')
 WELCOME_MESSAGE_MAX_LEN = 4000
@@ -38,7 +38,7 @@ def _phone_display(phone: str) -> str:
         return '-'
     if is_placeholder_phone(s):
         return NO_PHONE_LABEL
-    return s if s.startswith('0') else f'0{s}'
+    return display_phone(s)
 
 
 def _customer_line(phone: str, customer_name: str | None = None, instagram: str | None = None) -> str:
@@ -677,7 +677,7 @@ def build_staff_cancel_notification_message(
     price_line: str = '',
 ) -> str:
     b = _biz()
-    phone_display = customer_phone if str(customer_phone).startswith('0') else f'0{customer_phone}'
+    phone_display = _phone_display(customer_phone)
     return f"""❌ *Randevu İptal Edildi*
 
 👤 Müşteri: {customer_name}

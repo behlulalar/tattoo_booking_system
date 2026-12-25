@@ -1,9 +1,11 @@
 /* Roof Tattoo admin PWA — API asla cache'lenmez; müşteri sitesine dokunulmaz. */
-const CACHE_VERSION = 'roof-admin-20261001034005';
+const CACHE_VERSION = 'roof-admin-20261225170000';
 const ADMIN_SHELL = [
   '/sp-admin-x7k.html',
   '/admin.js',
   '/admin.css',
+  '/country-phone.js',
+  '/country-phone.css',
   '/mobile-safe.css',
   '/admin.webmanifest',
   '/img/logo.png',
@@ -87,6 +89,8 @@ function isAdminAsset(url) {
     path === '/admin-sw.js' ||
     path === '/admin.js' ||
     path === '/admin.css' ||
+    path === '/country-phone.js' ||
+    path === '/country-phone.css' ||
     path === '/mobile-safe.css' ||
     path.startsWith('/img/pwa/') ||
     path === '/img/logo.png' ||
